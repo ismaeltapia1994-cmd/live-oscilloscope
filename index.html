@@ -13,7 +13,8 @@ main{max-width:980px;margin:auto}h1{font-size:clamp(26px,5vw,40px);margin:0 0 5p
 .status{color:var(--muted);font-size:14px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.metric{background:#0c1727;border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}.metric small{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.08em}.metric strong{display:block;font-size:clamp(22px,5vw,34px);margin-top:5px;overflow-wrap:anywhere}.note{color:var(--green)}
 canvas{width:100%;height:210px;display:block;background:#07111e;border:1px solid #20344c;border-radius:10px}
 h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}input[type=range]{accent-color:var(--cyan)}select{background:#0c1727;color:#fff;border:1px solid var(--line);padding:9px;border-radius:8px}
- .detectors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.detector{background:#0c1727;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.detectorHead{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.detector strong{font-size:20px}.detector small{color:var(--muted)}.detector canvas{height:90px;margin-top:8px}\n@media(max-width:600px){body{padding:14px}.metrics{grid-template-columns:1fr 1fr}.metric:last-child{grid-column:span 2}.detectors{grid-template-columns:1fr}canvas{height:180px}}
+ .detectors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.detector{background:#0c1727;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.detectorHead{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.detector strong{font-size:20px}.detector small{color:var(--muted)}.detector canvas{height:90px;margin-top:8px}
+@media(max-width:600px){body{padding:14px}.metrics{grid-template-columns:1fr 1fr}.metric:last-child{grid-column:span 2}.detectors{grid-template-columns:1fr}canvas{height:180px}}
 </style>
 </head>
 <body><main>
@@ -34,7 +35,8 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
  <canvas id="waveHistory" width="1200" height="300"></canvas>
  <p class="status">Stores a compressed waveform snapshot twice per second, for up to 2 hours in this browser on this device. The graph shows the most recent 60 seconds. Audio is not recorded.</p>
 </section>
-<section class="panel"><h2>Frequency spectrum · FFT</h2><canvas id="spectrum" width="1200" height="300"></canvas><p class="status">Each peak is a strong frequency component in the combined microphone signal.</p></section>\n<section class="panel"><h2>Multiple frequency detectors · up to 8</h2><p class="status">Tracks the strongest simultaneous frequency peaks. Component waves below are frequency visualizations, not isolated recordings of individual sound sources.</p><div id="detectors" class="detectors"><p class="status">Start the microphone to detect multiple frequencies.</p></div></section>
+<section class="panel"><h2>Frequency spectrum · FFT</h2><canvas id="spectrum" width="1200" height="300"></canvas><p class="status">Each peak is a strong frequency component in the combined microphone signal.</p></section>
+<section class="panel"><h2>Multiple frequency detectors · up to 8</h2><p class="status">Tracks the strongest simultaneous frequency peaks. Component waves below are frequency visualizations, not isolated recordings of individual sound sources.</p><div id="detectors" class="detectors"><p class="status">Start the microphone to detect multiple frequencies.</p></div></section>
 <section class="panel"><h2>Pitch history · saved on this device</h2>
  <div class="row"><span class="status" id="historyStatus">No saved readings yet.</span><button class="btn secondary" id="clearHistory">Clear history</button></div>
  <canvas id="history" width="1200" height="300"></canvas>
@@ -50,7 +52,8 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
 </main>
 <script>
 (()=> {
- const $=id=>document.getElementById(id), wave=$('wave'), spec=$('spectrum'), wctx=wave.getContext('2d'), sctx=spec.getContext('2d');\n const detectorColors=['#54d8e8','#9be7b1','#f58ab4','#f6c66b','#b9a1ff','#ff9b72','#75b9ff','#d6e879']; let detectedPeaks=[],lastDetectorDraw=0;
+ const $=id=>document.getElementById(id), wave=$('wave'), spec=$('spectrum'), wctx=wave.getContext('2d'), sctx=spec.getContext('2d');
+ const detectorColors=['#54d8e8','#9be7b1','#f58ab4','#f6c66b','#b9a1ff','#ff9b72','#75b9ff','#d6e879']; let detectedPeaks=[],lastDetectorDraw=0;
  let audio=null,stream=null,analyser=null,source=null,raf=0,toneOsc=null,toneGain=null;
  const historyCanvas=$('history'),hctx=historyCanvas.getContext('2d');
  const waveHistoryCanvas=$('waveHistory'),whctx=waveHistoryCanvas.getContext('2d');
