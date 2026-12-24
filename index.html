@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>Live Oscilloscope & Tuner</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121e30;--line:#26374e;--muted:#9aabc2;--cyan:#54d8e8;--green:#9be7b1;--pink:#f58ab4}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#0b1220,#111d2e);color:#eef5ff;font:16px system-ui,-apple-system,Segoe UI,sans-serif;padding:22px}
+main{max-width:980px;margin:auto}h1{font-size:clamp(26px,5vw,40px);margin:0 0 5px}.sub{color:var(--muted);margin:0 0 22px}
+.panel{background:rgba(18,30,48,.96);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 12px 35px #0003}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.btn{border:0;border-radius:10px;padding:12px 17px;font-weight:700;font-size:15px;background:var(--cyan);color:#07131b;cursor:pointer}.btn.secondary{background:#26374e;color:#edf6ff}.btn:disabled{opacity:.45;cursor:not-allowed}
+.status{color:var(--muted);font-size:14px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.metric{background:#0c1727;border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}.metric small{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.08em}.metric strong{display:block;font-size:clamp(22px,5vw,34px);margin-top:5px;overflow-wrap:anywhere}.note{color:var(--green)}
+canvas{width:100%;height:210px;display:block;background:#07111e;border:1px solid #20344c;border-radius:10px}
+h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}input[type=range]{accent-color:var(--cyan)}select{background:#0c1727;color:#fff;border:1px solid var(--line);padding:9px;border-radius:8px}
+@media(max-width:600px){body{padding:14px}.metrics{grid-template-columns:1fr 1fr}.metric:last-child{grid-column:span 2}canvas{height:180px}}
+</style>
+</head>
+<body><main>
+<h1>Live Oscilloscope & Tuner</h1><p class="sub">Real-time microphone waveform, pitch detection, and frequency spectrum.</p>
+<section class="panel">
+ <div class="row"><button class="btn" id="start">Start microphone</button><button class="btn secondary" id="stop" disabled>Stop</button><span class="status" id="status">Microphone is off. Use HTTPS and allow microphone access.</span></div>
+</section>
+<section class="panel">
+ <div class="metrics">
+  <div class="metric"><small>Frequency</small><strong id="hz">— Hz</strong></div>
+  <div class="metric"><small>Musical note</small><strong class="note" id="note">—</strong></div>
+  <div class="metric"><small>Tuning offset</small><strong id="cents">— cents</strong></div>
+ </div>
+</section>
+<section class="panel"><h2>Waveform · live microphone</h2><canvas id="wave" width="1200" height="300"></canvas></section>
+<section class="panel"><h2>Frequency spectrum · FFT</h2><canvas id="spectrum" width="1200" height="300"></canvas></section>
+<section class="panel">
+ <h2>Reference tone</h2>
+ <div class="controls"><label for="refNote">Note</label><select id="refNote"></select><label for="refOct">Octave</label><select id="refOct"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select><button class="btn" id="tone">Play tone</button><button class="btn secondary" id="toneStop" disabled>Stop tone</button></div>
+ <p class="status" id="toneInfo">A = 440 Hz tuning reference.</p>
+</section>
+<p class="status">Tip: use headphones when playing the reference tone to prevent it feeding back into the microphone. Browser microphone access requires a secure HTTPS page.</p>
+</main>
+<script>
+(()=> {
+ const $=id=>document.getElementById(id), wave=$('wave'), spec=$('spectrum'), wctx=wave.getContext('2d'), sctx=spec.getContext('2d');
+ let audio=null,stream=null,analyser=null,source=null,raf=0,toneOsc=null,toneGain=null;
+ const names=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+ for(let i=0;i<12;i++){let o=document.createElement('option');o.value=i;o.textContent=names[i];if(i===9)o.selected=true;$('refNote').append(o)}
+ function noteFromHz(f){if(!f||!isFinite(f)||f<20)return null;let midi=Math.round(69+12*Math.log2(f/440));let target=440*Math.pow(2,(midi-69)/12);return {name:names[(midi%12+12)%12]+(Math.floor(midi/12)-1),cents:1200*Math.log2(f/target),midi}}
+ function drawGrid(ctx,c){let W=c.width,H=c.height;ctx.clearRect(0,0,W,H);ctx.fillStyle='#07111e';ctx.fillRect(0,0,W,H);ctx.strokeStyle='#1c3047';ctx.lineWidth=1;for(let x=0;x<=W;x+=W/10){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=0;y<=H;y+=H/8){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}}
+ function autocorrelate(buf,sr){let size=buf.length,rms=0;for(let i=0;i<size;i++)rms+=buf[i]*buf[i];rms=Math.sqrt(rms/size);if(rms<.012)return null;
+ let start=0,end=size-1,threshold=.2;while(start<size/2&&Math.abs(buf[start])<threshold)start++;while(end>start&&Math.abs(buf[end])<threshold)end--;let b=buf.slice(start,end);let n=b.length;if(n<32)return null;
+ let corr=new Float32Array(n);for(let lag=0;lag<n;lag++){let sum=0;for(let i=0;i<n-lag;i++)sum+=b[i]*b[i+lag];corr[lag]=sum/(n-lag)}
+ let lag=2;while(lag<n-2&&corr[lag]>corr[lag+1])lag++;let best=lag,bestVal=-1;for(;lag<n/2;lag++){if(corr[lag]>bestVal){bestVal=corr[lag];best=lag}}
+ if(bestVal<.25)return null;let shift=0;if(best>1&&best<n-1){let a=corr[best-1],b0=corr[best],c=corr[best+1];let den=2*(2*b0-a-c);if(den)shift=(c-a)/den}
+ let period=best+shift;let f=sr/period;return f>=25&&f<=5000?f:null}
+ function loop(){if(!analyser)return;let td=new Float32Array(analyser.fftSize);analyser.getFloatTimeDomainData(td);drawGrid(wctx,wave);wctx.strokeStyle='#54d8e8';wctx.lineWidth=3;wctx.beginPath();for(let i=0;i<td.length;i++){let x=i/(td.length-1)*wave.width,y=(.5-td[i]*.43)*wave.height;i?wctx.lineTo(x,y):wctx.moveTo(x,y)}wctx.stroke();
+ let f=autocorrelate(td,audio.sampleRate),n=noteFromHz(f);$('hz').textContent=f?f.toFixed(2)+' Hz':'— Hz';$('note').textContent=n?n.name:'—';$('cents').textContent=n?(n.cents>0?'+':'')+n.cents.toFixed(1)+' cents':'— cents';
+ let fd=new Float32Array(analyser.frequencyBinCount);analyser.getFloatFrequencyData(fd);drawGrid(sctx,spec);sctx.strokeStyle='#9be7b1';sctx.lineWidth=2;sctx.beginPath();for(let i=0;i<fd.length;i++){let db=Math.max(-100,fd[i]),x=i/(fd.length-1)*spec.width,y=spec.height-(db+100)/100*spec.height;i?sctx.lineTo(x,y):sctx.moveTo(x,y)}sctx.stroke();raf=requestAnimationFrame(loop)}
+ $('start').onclick=async()=>{try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();analyser=audio.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=.72;source=audio.createMediaStreamSource(stream);source.connect(analyser);$('status').textContent='Microphone active · '+audio.sampleRate.toLocaleString()+' samples/sec';$('start').disabled=true;$('stop').disabled=false;loop()}catch(e){$('status').textContent='Could not start microphone: '+e.message+' — check browser permission and HTTPS.'}};
+ $('stop').onclick=()=>{cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());if(audio)audio.close();stream=audio=analyser=source=null;$('status').textContent='Microphone stopped.';$('start').disabled=false;$('stop').disabled=true;$('hz').textContent='— Hz';$('note').textContent='—';$('cents').textContent='— cents';drawGrid(wctx,wave);drawGrid(sctx,spec)};
+ function refHz(){let midi=Number($('refOct').value)*12+Number($('refNote').value)+12;return 440*Math.pow(2,(midi-69)/12)}
+ $('tone').onclick=async()=>{try{if(!audio||audio.state==='closed')audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();toneOsc=audio.createOscillator();toneGain=audio.createGain();toneOsc.type='sine';toneOsc.frequency.value=refHz();toneGain.gain.value=.18;toneOsc.connect(toneGain).connect(audio.destination);toneOsc.start();$('toneInfo').textContent='Playing '+names[Number($('refNote').value)]+$('refOct').value+' · '+refHz().toFixed(2)+' Hz';$('tone').disabled=true;$('toneStop').disabled=false}catch(e){$('toneInfo').textContent='Audio unavailable: '+e.message}};
+ $('toneStop').onclick=()=>{if(toneOsc){toneOsc.stop();toneOsc.disconnect();toneOsc=null}$('tone').disabled=false;$('toneStop').disabled=true};
+ drawGrid(wctx,wave);drawGrid(sctx,spec);
+})();
+</script></body></html>
