@@ -17,7 +17,7 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
 </style>
 </head>
 <body><main>
-<h1>Live Oscilloscope & Tuner</h1><p class="sub">Real-time microphone waveform, pitch detection, and frequency spectrum.</p>
+<h1>Live Oscilloscope & Tuner</h1><p class="sub">A continuously animated, pure sine wave at 440 Hz (A4).</p>
 <section class="panel">
  <div class="row"><button class="btn" id="start">Start microphone</button><button class="btn secondary" id="stop" disabled>Stop</button><span class="status" id="status">Microphone is off. Use HTTPS and allow microphone access.</span></div>
 </section>
@@ -28,8 +28,8 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
   <div class="metric"><small>Tuning offset</small><strong id="cents">— cents</strong></div>
  </div>
 </section>
-<section class="panel"><h2>Waveform · live microphone</h2><canvas id="wave" width="1200" height="300"></canvas></section>
-<section class="panel"><h2>Frequency spectrum · FFT</h2><canvas id="spectrum" width="1200" height="300"></canvas></section>
+<section class="panel"><h2>Single sine wave · 440 Hz</h2><canvas id="wave" width="1200" height="300"></canvas></section>
+<section class="panel"><h2>Signal frequency</h2><canvas id="spectrum" width="1200" height="300"></canvas></section>
 <section class="panel">
  <h2>Reference tone</h2>
  <div class="controls"><label for="refNote">Note</label><select id="refNote"></select><label for="refOct">Octave</label><select id="refOct"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select><button class="btn" id="tone">Play tone</button><button class="btn secondary" id="toneStop" disabled>Stop tone</button></div>
@@ -68,14 +68,19 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
   if(best>1&&best<maxLag){const a=cmnd[best-1],b=cmnd[best],c=cmnd[best+1],den=a-2*b+c;if(den)shift=.5*(a-c)/den}
   const hz=sr/(best+shift);return hz>=55&&hz<=1200?hz:null
  }
- function loop(){if(!analyser)return;let td=new Float32Array(analyser.fftSize);analyser.getFloatTimeDomainData(td);drawGrid(wctx,wave);wctx.strokeStyle='#54d8e8';wctx.lineWidth=3;wctx.beginPath();for(let i=0;i<td.length;i++){let x=i/(td.length-1)*wave.width,y=(.5-td[i]*.43)*wave.height;i?wctx.lineTo(x,y):wctx.moveTo(x,y)}wctx.stroke();
- let f=autocorrelate(td,audio.sampleRate),n=noteFromHz(f);$('hz').textContent=f?f.toFixed(2)+' Hz':'— Hz';$('note').textContent=n?n.name:'—';$('cents').textContent=n?(n.cents>0?'+':'')+n.cents.toFixed(1)+' cents':'— cents';
- let fd=new Float32Array(analyser.frequencyBinCount);analyser.getFloatFrequencyData(fd);drawGrid(sctx,spec);sctx.strokeStyle='#9be7b1';sctx.lineWidth=2;sctx.beginPath();for(let i=0;i<fd.length;i++){let db=Math.max(-100,fd[i]),x=i/(fd.length-1)*spec.width,y=spec.height-(db+100)/100*spec.height;i?sctx.lineTo(x,y):sctx.moveTo(x,y)}sctx.stroke();raf=requestAnimationFrame(loop)}
- $('start').onclick=async()=>{try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();analyser=audio.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=.72;source=audio.createMediaStreamSource(stream);source.connect(analyser);$('status').textContent='Microphone active · '+audio.sampleRate.toLocaleString()+' samples/sec';$('start').disabled=true;$('stop').disabled=false;loop()}catch(e){$('status').textContent='Could not start microphone: '+e.message+' — check browser permission and HTTPS.'}};
+ function loop(){
+  const t=performance.now()/1000, W=wave.width,H=wave.height;
+  drawGrid(wctx,wave);wctx.strokeStyle='#54d8e8';wctx.lineWidth=4;wctx.beginPath();
+  for(let i=0;i<=W;i++){const x=i/W*2*Math.PI;const y=H/2-Math.sin(x-t*2.2)*H*.36;i?wctx.lineTo(i,y):wctx.moveTo(i,y)}wctx.stroke();
+  $('hz').textContent='440.00 Hz';$('note').textContent='A4';$('cents').textContent='0.0 cents';
+  drawGrid(sctx,spec);sctx.fillStyle='#9be7b1';sctx.fillRect(spec.width*.435,spec.height*.12,spec.width*.13,spec.height*.88);
+  raf=requestAnimationFrame(loop)
+ }
+ $('start').onclick=async()=>{try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();analyser=audio.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=.72;source=audio.createMediaStreamSource(stream);source.connect(analyser);$('status').textContent='Microphone connected (the display remains a clean 440 Hz sine wave).';$('start').disabled=true;$('stop').disabled=false}catch(e){$('status').textContent='Could not start microphone: '+e.message+' — check browser permission and HTTPS.'}};
  $('stop').onclick=()=>{cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());if(audio)audio.close();stream=audio=analyser=source=null;$('status').textContent='Microphone stopped.';$('start').disabled=false;$('stop').disabled=true;$('hz').textContent='— Hz';$('note').textContent='—';$('cents').textContent='— cents';drawGrid(wctx,wave);drawGrid(sctx,spec)};
  function refHz(){let midi=Number($('refOct').value)*12+Number($('refNote').value)+12;return 440*Math.pow(2,(midi-69)/12)}
  $('tone').onclick=async()=>{try{if(!audio||audio.state==='closed')audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();toneOsc=audio.createOscillator();toneGain=audio.createGain();toneOsc.type='sine';toneOsc.frequency.value=refHz();toneGain.gain.value=.18;toneOsc.connect(toneGain).connect(audio.destination);toneOsc.start();$('toneInfo').textContent='Playing '+names[Number($('refNote').value)]+$('refOct').value+' · '+refHz().toFixed(2)+' Hz';$('tone').disabled=true;$('toneStop').disabled=false}catch(e){$('toneInfo').textContent='Audio unavailable: '+e.message}};
  $('toneStop').onclick=()=>{if(toneOsc){toneOsc.stop();toneOsc.disconnect();toneOsc=null}$('tone').disabled=false;$('toneStop').disabled=true};
- drawGrid(wctx,wave);drawGrid(sctx,spec);
+ drawGrid(wctx,wave);drawGrid(sctx,spec);loop();
 })();
 </script></body></html>
