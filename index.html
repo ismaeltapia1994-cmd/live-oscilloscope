@@ -112,7 +112,8 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
  for(const p of peaks){if(detectedPeaks.every(q=>Math.abs(q.hz-p.hz)>Math.max(12,binHz*4)))detectedPeaks.push(p);if(detectedPeaks.length===8)break}
  drawDetectors();raf=requestAnimationFrame(loop)}
  function drawDetectors(){
-  if(Date.now()-lastDetectorDraw<150)return;lastDetectorDraw=Date.now();\n  const root=$('detectors');if(!detectedPeaks.length){root.innerHTML='<p class="status">No clear frequency peaks detected. Try a steady whistle, musical note, or tone.</p>';return}
+  if(Date.now()-lastDetectorDraw<150)return;lastDetectorDraw=Date.now();
+  const root=$('detectors');if(!detectedPeaks.length){root.innerHTML='<p class="status">No clear frequency peaks detected. Try a steady whistle, musical note, or tone.</p>';return}
   root.innerHTML='';
   detectedPeaks.forEach((p,i)=>{const n=noteFromHz(p.hz),card=document.createElement('div');card.className='detector';
    const head=document.createElement('div');head.className='detectorHead';
