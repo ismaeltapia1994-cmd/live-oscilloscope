@@ -45,12 +45,29 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
  for(let i=0;i<12;i++){let o=document.createElement('option');o.value=i;o.textContent=names[i];if(i===9)o.selected=true;$('refNote').append(o)}
  function noteFromHz(f){if(!f||!isFinite(f)||f<20)return null;let midi=Math.round(69+12*Math.log2(f/440));let target=440*Math.pow(2,(midi-69)/12);return {name:names[(midi%12+12)%12]+(Math.floor(midi/12)-1),cents:1200*Math.log2(f/target),midi}}
  function drawGrid(ctx,c){let W=c.width,H=c.height;ctx.clearRect(0,0,W,H);ctx.fillStyle='#07111e';ctx.fillRect(0,0,W,H);ctx.strokeStyle='#1c3047';ctx.lineWidth=1;for(let x=0;x<=W;x+=W/10){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=0;y<=H;y+=H/8){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}}
- function autocorrelate(buf,sr){let size=buf.length,rms=0;for(let i=0;i<size;i++)rms+=buf[i]*buf[i];rms=Math.sqrt(rms/size);if(rms<.012)return null;
- let start=0,end=size-1,threshold=.2;while(start<size/2&&Math.abs(buf[start])<threshold)start++;while(end>start&&Math.abs(buf[end])<threshold)end--;let b=buf.slice(start,end);let n=b.length;if(n<32)return null;
- let corr=new Float32Array(n);for(let lag=0;lag<n;lag++){let sum=0;for(let i=0;i<n-lag;i++)sum+=b[i]*b[i+lag];corr[lag]=sum/(n-lag)}
- let lag=2;while(lag<n-2&&corr[lag]>corr[lag+1])lag++;let best=lag,bestVal=-1;for(;lag<n/2;lag++){if(corr[lag]>bestVal){bestVal=corr[lag];best=lag}}
- if(bestVal<.25)return null;let shift=0;if(best>1&&best<n-1){let a=corr[best-1],b0=corr[best],c=corr[best+1];let den=2*(2*b0-a-c);if(den)shift=(c-a)/den}
- let period=best+shift;let f=sr/period;return f>=25&&f<=5000?f:null}
+ function autocorrelate(buf,sr){
+  const n=buf.length; let rms=0,mean=0;
+  for(let i=0;i<n;i++)mean+=buf[i]; mean/=n;
+  for(let i=0;i<n;i++){buf[i]-=mean;rms+=buf[i]*buf[i]}
+  rms=Math.sqrt(rms/n); if(rms<.006)return null;
+  // YIN difference function: much more reliable for quiet microphone signals
+  const minLag=Math.max(2,Math.floor(sr/1200)), maxLag=Math.min(Math.floor(sr/55),Math.floor(n/2));
+  const diff=new Float32Array(maxLag+1),cmnd=new Float32Array(maxLag+1);
+  for(let lag=1;lag<=maxLag;lag++){
+   let sum=0; for(let i=0;i<n-maxLag;i++){const d=buf[i]-buf[i+lag];sum+=d*d}
+   diff[lag]=sum;
+  }
+  cmnd[0]=1; let running=0;
+  for(let lag=1;lag<=maxLag;lag++){running+=diff[lag];cmnd[lag]=running?diff[lag]*lag/running:1}
+  let best=-1;
+  for(let lag=minLag;lag<=maxLag;lag++){
+   if(cmnd[lag]<.16){while(lag+1<=maxLag&&cmnd[lag+1]<cmnd[lag])lag++;best=lag;break}
+  }
+  if(best<0){let v=1;for(let lag=minLag;lag<=maxLag;lag++)if(cmnd[lag]<v){v=cmnd[lag];best=lag}if(v>.32)return null}
+  let shift=0;
+  if(best>1&&best<maxLag){const a=cmnd[best-1],b=cmnd[best],c=cmnd[best+1],den=a-2*b+c;if(den)shift=.5*(a-c)/den}
+  const hz=sr/(best+shift);return hz>=55&&hz<=1200?hz:null
+ }
  function loop(){if(!analyser)return;let td=new Float32Array(analyser.fftSize);analyser.getFloatTimeDomainData(td);drawGrid(wctx,wave);wctx.strokeStyle='#54d8e8';wctx.lineWidth=3;wctx.beginPath();for(let i=0;i<td.length;i++){let x=i/(td.length-1)*wave.width,y=(.5-td[i]*.43)*wave.height;i?wctx.lineTo(x,y):wctx.moveTo(x,y)}wctx.stroke();
  let f=autocorrelate(td,audio.sampleRate),n=noteFromHz(f);$('hz').textContent=f?f.toFixed(2)+' Hz':'— Hz';$('note').textContent=n?n.name:'—';$('cents').textContent=n?(n.cents>0?'+':'')+n.cents.toFixed(1)+' cents':'— cents';
  let fd=new Float32Array(analyser.frequencyBinCount);analyser.getFloatFrequencyData(fd);drawGrid(sctx,spec);sctx.strokeStyle='#9be7b1';sctx.lineWidth=2;sctx.beginPath();for(let i=0;i<fd.length;i++){let db=Math.max(-100,fd[i]),x=i/(fd.length-1)*spec.width,y=spec.height-(db+100)/100*spec.height;i?sctx.lineTo(x,y):sctx.moveTo(x,y)}sctx.stroke();raf=requestAnimationFrame(loop)}
