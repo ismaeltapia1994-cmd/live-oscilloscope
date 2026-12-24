@@ -30,6 +30,12 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
 </section>
 <section class="panel"><h2>Live microphone waveform</h2><canvas id="wave" width="1200" height="300"></canvas></section>
 <section class="panel"><h2>Frequency spectrum · FFT</h2><canvas id="spectrum" width="1200" height="300"></canvas></section>
+<section class="panel"><h2>Pitch history · saved on this device</h2>
+ <div class="row"><span class="status" id="historyStatus">No saved readings yet.</span><button class="btn secondary" id="clearHistory">Clear history</button></div>
+ <canvas id="history" width="1200" height="300"></canvas>
+ <p class="status">The graph records detected pitch about 4 times per second and keeps up to 2 hours of readings in this browser on this device.</p>
+</section>
+
 <section class="panel">
  <h2>Reference tone</h2>
  <div class="controls"><label for="refNote">Note</label><select id="refNote"></select><label for="refOct">Octave</label><select id="refOct"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select><button class="btn" id="tone">Play tone</button><button class="btn secondary" id="toneStop" disabled>Stop tone</button></div>
@@ -41,6 +47,17 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
 (()=> {
  const $=id=>document.getElementById(id), wave=$('wave'), spec=$('spectrum'), wctx=wave.getContext('2d'), sctx=spec.getContext('2d');
  let audio=null,stream=null,analyser=null,source=null,raf=0,toneOsc=null,toneGain=null;
+ const historyCanvas=$('history'),hctx=historyCanvas.getContext('2d');
+ const STORE_KEY='liveOscilloscopePitchHistory_v1',MAX_AGE=2*60*60*1000,MAX_POINTS=30000;
+ let history=[];
+ try{history=JSON.parse(localStorage.getItem(STORE_KEY)||'[]').filter(p=>Date.now()-p.t<MAX_AGE).slice(-MAX_POINTS)}catch(e){history=[]}
+ function saveHistory(){try{localStorage.setItem(STORE_KEY,JSON.stringify(history))}catch(e){$('historyStatus').textContent='Storage is full; clear old history to continue.'}}
+ function recordPitch(hz){if(!hz)return;const now=Date.now();if(history.length&&now-history[history.length-1].t<220)return;history.push({t:now,hz});if(history.length>MAX_POINTS)history=history.slice(-MAX_POINTS);history=history.filter(p=>now-p.t<MAX_AGE);saveHistory();drawHistory()}
+ function drawHistory(){drawGrid(hctx,historyCanvas);$('historyStatus').textContent=history.length?history.length.toLocaleString()+' readings · last '+new Date(history[history.length-1].t).toLocaleTimeString():'No saved readings yet.';
+ if(history.length<2)return;const W=historyCanvas.width,H=historyCanvas.height,lo=Math.min(...history.map(p=>p.hz)),hi=Math.max(...history.map(p=>p.hz)),pad=Math.max(10,(hi-lo)*.12),min=Math.max(0,lo-pad),max=hi+pad,first=history[0].t,last=history[history.length-1].t||first+1;
+ hctx.strokeStyle='#f58ab4';hctx.lineWidth=3;hctx.beginPath();history.forEach((p,i)=>{const x=(p.t-first)/(last-first)*W,y=H-(p.hz-min)/(max-min||1)*H;i?hctx.lineTo(x,y):hctx.moveTo(x,y)});hctx.stroke();
+ hctx.fillStyle='#dce8f8';hctx.font='18px system-ui';hctx.fillText(Math.round(max)+' Hz',12,24);hctx.fillText(Math.round(min)+' Hz',12,H-12)}
+ $('clearHistory').onclick=()=>{if(confirm('Delete all saved pitch history from this browser?')){history=[];saveHistory();drawHistory()}};
  const names=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
  for(let i=0;i<12;i++){let o=document.createElement('option');o.value=i;o.textContent=names[i];if(i===9)o.selected=true;$('refNote').append(o)}
  function noteFromHz(f){if(!f||!isFinite(f)||f<20)return null;let midi=Math.round(69+12*Math.log2(f/440));let target=440*Math.pow(2,(midi-69)/12);return {name:names[(midi%12+12)%12]+(Math.floor(midi/12)-1),cents:1200*Math.log2(f/target),midi}}
@@ -69,13 +86,13 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
   const hz=sr/(best+shift);return hz>=55&&hz<=1200?hz:null
  }
  function loop(){if(!analyser)return;let td=new Float32Array(analyser.fftSize);analyser.getFloatTimeDomainData(td);drawGrid(wctx,wave);wctx.strokeStyle='#54d8e8';wctx.lineWidth=3;wctx.beginPath();for(let i=0;i<td.length;i++){let x=i/(td.length-1)*wave.width,y=(.5-td[i]*.43)*wave.height;i?wctx.lineTo(x,y):wctx.moveTo(x,y)}wctx.stroke();
- let f=autocorrelate(td,audio.sampleRate),n=noteFromHz(f);$('hz').textContent=f?f.toFixed(2)+' Hz':'— Hz';$('note').textContent=n?n.name:'—';$('cents').textContent=n?(n.cents>0?'+':'')+n.cents.toFixed(1)+' cents':'— cents';
+ let f=autocorrelate(td,audio.sampleRate),n=noteFromHz(f);$('hz').textContent=f?f.toFixed(2)+' Hz':'— Hz';$('note').textContent=n?n.name:'—';$('cents').textContent=n?(n.cents>0?'+':'')+n.cents.toFixed(1)+' cents':'— cents';if(f)recordPitch(f);
  let fd=new Float32Array(analyser.frequencyBinCount);analyser.getFloatFrequencyData(fd);drawGrid(sctx,spec);sctx.strokeStyle='#9be7b1';sctx.lineWidth=2;sctx.beginPath();for(let i=0;i<fd.length;i++){let db=Math.max(-100,fd[i]),x=i/(fd.length-1)*spec.width,y=spec.height-(db+100)/100*spec.height;i?sctx.lineTo(x,y):sctx.moveTo(x,y)}sctx.stroke();raf=requestAnimationFrame(loop)}
  $('start').onclick=async()=>{try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();analyser=audio.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=.72;source=audio.createMediaStreamSource(stream);source.connect(analyser);$('status').textContent='Microphone active · '+audio.sampleRate.toLocaleString()+' samples/sec';$('start').disabled=true;$('stop').disabled=false;loop()}catch(e){$('status').textContent='Could not start microphone: '+e.message+' — check browser permission and HTTPS.'}};
  $('stop').onclick=()=>{cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());if(audio)audio.close();stream=audio=analyser=source=null;$('status').textContent='Microphone stopped.';$('start').disabled=false;$('stop').disabled=true;$('hz').textContent='— Hz';$('note').textContent='—';$('cents').textContent='— cents';drawGrid(wctx,wave);drawGrid(sctx,spec)};
  function refHz(){let midi=Number($('refOct').value)*12+Number($('refNote').value)+12;return 440*Math.pow(2,(midi-69)/12)}
  $('tone').onclick=async()=>{try{if(!audio||audio.state==='closed')audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();toneOsc=audio.createOscillator();toneGain=audio.createGain();toneOsc.type='sine';toneOsc.frequency.value=refHz();toneGain.gain.value=.18;toneOsc.connect(toneGain).connect(audio.destination);toneOsc.start();$('toneInfo').textContent='Playing '+names[Number($('refNote').value)]+$('refOct').value+' · '+refHz().toFixed(2)+' Hz';$('tone').disabled=true;$('toneStop').disabled=false}catch(e){$('toneInfo').textContent='Audio unavailable: '+e.message}};
  $('toneStop').onclick=()=>{if(toneOsc){toneOsc.stop();toneOsc.disconnect();toneOsc=null}$('tone').disabled=false;$('toneStop').disabled=true};
- drawGrid(wctx,wave);drawGrid(sctx,spec);
+ drawGrid(wctx,wave);drawGrid(sctx,spec);drawHistory();
 })();
 </script></body></html>
