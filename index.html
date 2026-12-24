@@ -36,7 +36,7 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
  <p class="status">Stores a compressed waveform snapshot twice per second, for up to 2 hours in this browser on this device. The graph shows the most recent 60 seconds. Audio is not recorded.</p>
 </section>
 <section class="panel"><h2>Frequency spectrum · FFT</h2><canvas id="spectrum" width="1200" height="300"></canvas><p class="status">Each peak is a strong frequency component in the combined microphone signal.</p></section>
-<section class="panel"><h2>Multiple frequency detectors · up to 8</h2><p class="status">Tracks the strongest simultaneous frequency peaks. Component waves below are frequency visualizations, not isolated recordings of individual sound sources.</p><div id="detectors" class="detectors"><p class="status">Start the microphone to detect multiple frequencies.</p></div></section>
+<section class="panel"><h2>Multiple frequency detectors · up to 8</h2><p class="status">Each channel locks to a distinct detected frequency and displays the microphone signal after a narrow band-pass filter centered on that frequency. These are isolated frequency bands, not guaranteed separate sound sources.</p><div id="detectors" class="detectors"><p class="status">Start the microphone to detect multiple frequencies.</p></div></section>
 <section class="panel"><h2>Pitch history · saved on this device</h2>
  <div class="row"><span class="status" id="historyStatus">No saved readings yet.</span><button class="btn secondary" id="clearHistory">Clear history</button></div>
  <canvas id="history" width="1200" height="300"></canvas>
@@ -53,7 +53,7 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
 <script>
 (()=> {
  const $=id=>document.getElementById(id), wave=$('wave'), spec=$('spectrum'), wctx=wave.getContext('2d'), sctx=spec.getContext('2d');
- const detectorColors=['#54d8e8','#9be7b1','#f58ab4','#f6c66b','#b9a1ff','#ff9b72','#75b9ff','#d6e879']; const detectorChannels=Array.from({length:8},()=>({hz:null,db:-100,miss:0}));let lastDetectorDraw=0;
+ const detectorColors=['#54d8e8','#9be7b1','#f58ab4','#f6c66b','#b9a1ff','#ff9b72','#75b9ff','#d6e879']; const detectorChannels=Array.from({length:8},()=>({hz:null,db:-100,miss:0}));const channelFilters=[],channelAnalyzers=[],channelWaveforms=Array.from({length:8},()=>null);let lastDetectorDraw=0;
  let audio=null,stream=null,analyser=null,source=null,raf=0,toneOsc=null,toneGain=null;
  const historyCanvas=$('history'),hctx=historyCanvas.getContext('2d');
  const waveHistoryCanvas=$('waveHistory'),whctx=waveHistoryCanvas.getContext('2d');
@@ -117,7 +117,7 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
  }
  peaks.sort((a,b)=>b.db-a.db);const candidates=[];
  for(const p of peaks){if(candidates.every(q=>Math.abs(q.hz-p.hz)>Math.max(12,binHz*4)))candidates.push(p);if(candidates.length===32)break}
- updateDetectorLocks(candidates);drawDetectors();raf=requestAnimationFrame(loop)}
+ updateDetectorLocks(candidates);for(let i=0;i<8;i++){const ch=detectorChannels[i],flt=channelFilters[i],ca=channelAnalyzers[i];if(flt&&ca){if(ch.hz!==null)flt.frequency.setTargetAtTime(Math.max(30,Math.min(ch.hz,audio.sampleRate/2-100)),audio.currentTime,.035);const samples=new Float32Array(ca.fftSize);ca.getFloatTimeDomainData(samples);channelWaveforms[i]=samples}}drawDetectors();raf=requestAnimationFrame(loop)}
  function updateDetectorLocks(candidates){
   const used=new Set();
   // First, each occupied channel claims only the closest matching peak.
@@ -138,13 +138,13 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
    head.append(name,level);
    const n=p.hz===null?null:noteFromHz(p.hz);const info=document.createElement('div');info.textContent=p.hz===null?'No frequency assigned':p.hz.toFixed(1)+' Hz · '+(n?n.name+' · '+(n.cents>0?'+':'')+n.cents.toFixed(0)+' cents':'—');info.style.marginTop='4px';
    const cv=document.createElement('canvas');cv.width=600;cv.height=150;drawGrid(cv.getContext('2d'),cv);
-   const cx=cv.getContext('2d');if(p.hz!==null){cx.strokeStyle=detectorColors[i];cx.lineWidth=3;cx.beginPath();for(let x=0;x<cv.width;x++){const y=cv.height/2-Math.sin(x/cv.width*Math.PI*6)*cv.height*.34;x?cx.lineTo(x,y):cx.moveTo(x,y)}cx.stroke()}
-   const cap=document.createElement('small');cap.textContent=p.hz===null?'Channel available for the next distinct frequency':'Locked · will not share this peak with another channel';
+   const cx=cv.getContext('2d'),samples=channelWaveforms[i];if(p.hz!==null&&samples){cx.strokeStyle=detectorColors[i];cx.lineWidth=2.5;cx.beginPath();for(let x=0;x<samples.length;x++){const y=cv.height/2-samples[x]*cv.height*.43;x?cx.lineTo(x/(samples.length-1)*cv.width,y):cx.moveTo(0,y)}cx.stroke();axisText(cx,'Filtered mic signal · amplitude',10,16)}
+   const cap=document.createElement('small');cap.textContent=p.hz===null?'Channel available for the next distinct frequency':'Band-pass filtered microphone waveform · not a synthetic sine';
    card.append(head,info,cv,cap);root.append(card);
   });
  }
- $('start').onclick=async()=>{try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();analyser=audio.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=.72;source=audio.createMediaStreamSource(stream);source.connect(analyser);$('status').textContent='Microphone active · '+audio.sampleRate.toLocaleString()+' samples/sec';$('start').disabled=true;$('stop').disabled=false;loop()}catch(e){$('status').textContent='Could not start microphone: '+e.message+' — check browser permission and HTTPS.'}};
- $('stop').onclick=()=>{cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());if(audio)audio.close();stream=audio=analyser=source=null;$('status').textContent='Microphone stopped.';$('start').disabled=false;$('stop').disabled=true;$('hz').textContent='— Hz';$('note').textContent='—';$('cents').textContent='— cents';drawGrid(wctx,wave);drawGrid(sctx,spec);}
+ $('start').onclick=async()=>{try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();analyser=audio.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=.72;source=audio.createMediaStreamSource(stream);source.connect(analyser);channelFilters.length=0;channelAnalyzers.length=0;for(let i=0;i<8;i++){const filter=audio.createBiquadFilter(),channelAnalyser=audio.createAnalyser();filter.type='bandpass';filter.frequency.value=440;filter.Q.value=18;channelAnalyser.fftSize=1024;channelAnalyser.smoothingTimeConstant=0;source.connect(filter);filter.connect(channelAnalyser);channelFilters.push(filter);channelAnalyzers.push(channelAnalyser)}$('status').textContent='Microphone active · '+audio.sampleRate.toLocaleString()+' samples/sec';$('start').disabled=true;$('stop').disabled=false;loop()}catch(e){$('status').textContent='Could not start microphone: '+e.message+' — check browser permission and HTTPS.'}};
+ $('stop').onclick=()=>{cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());if(audio)audio.close();stream=audio=analyser=source=null;channelFilters.length=0;channelAnalyzers.length=0;for(let i=0;i<8;i++)channelWaveforms[i]=null;$('status').textContent='Microphone stopped.';$('start').disabled=false;$('stop').disabled=true;$('hz').textContent='— Hz';$('note').textContent='—';$('cents').textContent='— cents';drawGrid(wctx,wave);drawGrid(sctx,spec);}
  function refHz(){let midi=Number($('refOct').value)*12+Number($('refNote').value)+12;return 440*Math.pow(2,(midi-69)/12)}
  $('tone').onclick=async()=>{try{if(!audio||audio.state==='closed')audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();toneOsc=audio.createOscillator();toneGain=audio.createGain();toneOsc.type='sine';toneOsc.frequency.value=refHz();toneGain.gain.value=.18;toneOsc.connect(toneGain).connect(audio.destination);toneOsc.start();$('toneInfo').textContent='Playing '+names[Number($('refNote').value)]+$('refOct').value+' · '+refHz().toFixed(2)+' Hz';$('tone').disabled=true;$('toneStop').disabled=false}catch(e){$('toneInfo').textContent='Audio unavailable: '+e.message}};
  $('toneStop').onclick=()=>{if(toneOsc){toneOsc.stop();toneOsc.disconnect();toneOsc=null}$('tone').disabled=false;$('toneStop').disabled=true};
