@@ -53,7 +53,7 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
 <script>
 (()=> {
  const $=id=>document.getElementById(id), wave=$('wave'), spec=$('spectrum'), wctx=wave.getContext('2d'), sctx=spec.getContext('2d');
- const detectorColors=['#54d8e8','#9be7b1','#f58ab4','#f6c66b','#b9a1ff','#ff9b72','#75b9ff','#d6e879']; let detectedPeaks=[],lastDetectorDraw=0;
+ const detectorColors=['#54d8e8','#9be7b1','#f58ab4','#f6c66b','#b9a1ff','#ff9b72','#75b9ff','#d6e879']; const detectorChannels=Array.from({length:8},()=>({hz:null,db:-100,miss:0}));let lastDetectorDraw=0;
  let audio=null,stream=null,analyser=null,source=null,raf=0,toneOsc=null,toneGain=null;
  const historyCanvas=$('history'),hctx=historyCanvas.getContext('2d');
  const waveHistoryCanvas=$('waveHistory'),whctx=waveHistoryCanvas.getContext('2d');
@@ -115,23 +115,31 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
    peaks.push({hz:(i+delta)*binHz,db});
   }
  }
- peaks.sort((a,b)=>b.db-a.db);detectedPeaks=[];
- for(const p of peaks){if(detectedPeaks.every(q=>Math.abs(q.hz-p.hz)>Math.max(12,binHz*4)))detectedPeaks.push(p);if(detectedPeaks.length===8)break}
- drawDetectors();raf=requestAnimationFrame(loop)}
+ peaks.sort((a,b)=>b.db-a.db);const candidates=[];
+ for(const p of peaks){if(candidates.every(q=>Math.abs(q.hz-p.hz)>Math.max(12,binHz*4)))candidates.push(p);if(candidates.length===32)break}
+ updateDetectorLocks(candidates);drawDetectors();raf=requestAnimationFrame(loop)}
+ function updateDetectorLocks(candidates){
+  const used=new Set();
+  // First, each occupied channel claims only the closest matching peak.
+  detectorChannels.forEach(ch=>{if(ch.hz===null)return;let best=-1,bestErr=Infinity;
+   candidates.forEach((p,i)=>{if(used.has(i))return;const err=Math.abs(p.hz-ch.hz),tol=Math.max(12,ch.hz*.035);if(err<=tol&&err<bestErr){best=i;bestErr=err}});
+   if(best>=0){const p=candidates[best];used.add(best);ch.hz=ch.hz*.72+p.hz*.28;ch.db=p.db;ch.miss=0}else{ch.miss++;if(ch.miss>45){ch.hz=null;ch.db=-100;ch.miss=0}}
+  });
+  // New, unclaimed frequencies fill the next empty channel in order.
+  candidates.forEach((p,i)=>{if(used.has(i))return;const slot=detectorChannels.find(ch=>ch.hz===null);if(!slot)return;slot.hz=p.hz;slot.db=p.db;slot.miss=0;used.add(i)});
+ }
  function drawDetectors(){
   if(Date.now()-lastDetectorDraw<150)return;lastDetectorDraw=Date.now();
-  const root=$('detectors');if(!detectedPeaks.length){root.innerHTML='<p class="status">No clear frequency peaks detected. Try a steady whistle, musical note, or tone.</p>';return}
-  root.innerHTML='';
-  detectedPeaks.forEach((p,i)=>{const n=noteFromHz(p.hz),card=document.createElement('div');card.className='detector';
+  const root=$('detectors');root.innerHTML='';
+  detectorChannels.forEach((p,i)=>{const card=document.createElement('div');card.className='detector';
    const head=document.createElement('div');head.className='detectorHead';
-   const name=document.createElement('strong');name.textContent='Detector '+(i+1);name.style.color=detectorColors[i];
-   const level=document.createElement('small');level.textContent=(p.db).toFixed(0)+' dBFS';
+   const name=document.createElement('strong');name.textContent='Channel '+(i+1);name.style.color=detectorColors[i];
+   const level=document.createElement('small');level.textContent=p.hz===null?'Waiting for new frequency':p.db.toFixed(0)+' dBFS';
    head.append(name,level);
-   const info=document.createElement('div');info.textContent=p.hz.toFixed(1)+' Hz · '+(n?n.name+' · '+(n.cents>0?'+':'')+n.cents.toFixed(0)+' cents':'—');info.style.marginTop='4px';
+   const n=p.hz===null?null:noteFromHz(p.hz);const info=document.createElement('div');info.textContent=p.hz===null?'No frequency assigned':p.hz.toFixed(1)+' Hz · '+(n?n.name+' · '+(n.cents>0?'+':'')+n.cents.toFixed(0)+' cents':'—');info.style.marginTop='4px';
    const cv=document.createElement('canvas');cv.width=600;cv.height=150;drawGrid(cv.getContext('2d'),cv);
-   const cx=cv.getContext('2d');cx.strokeStyle=detectorColors[i];cx.lineWidth=3;cx.beginPath();
-   for(let x=0;x<cv.width;x++){const y=cv.height/2-Math.sin(x/cv.width*Math.PI*6)*cv.height*.34;x?cx.lineTo(x,y):cx.moveTo(x,y)}cx.stroke();
-   const cap=document.createElement('small');cap.textContent='Illustrative component cycle · '+p.hz.toFixed(1)+' Hz';
+   const cx=cv.getContext('2d');if(p.hz!==null){cx.strokeStyle=detectorColors[i];cx.lineWidth=3;cx.beginPath();for(let x=0;x<cv.width;x++){const y=cv.height/2-Math.sin(x/cv.width*Math.PI*6)*cv.height*.34;x?cx.lineTo(x,y):cx.moveTo(x,y)}cx.stroke()}
+   const cap=document.createElement('small');cap.textContent=p.hz===null?'Channel available for the next distinct frequency':'Locked · will not share this peak with another channel';
    card.append(head,info,cv,cap);root.append(card);
   });
  }
