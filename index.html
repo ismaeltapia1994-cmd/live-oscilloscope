@@ -50,7 +50,7 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
 </main>
 <script>
 (()=> {
- const $=id=>document.getElementById(id), wave=$('wave'), spec=$('spectrum'), wctx=wave.getContext('2d'), sctx=spec.getContext('2d');\n const detectorColors=['#54d8e8','#9be7b1','#f58ab4','#f6c66b','#b9a1ff','#ff9b72','#75b9ff','#d6e879']; let detectedPeaks=[];
+ const $=id=>document.getElementById(id), wave=$('wave'), spec=$('spectrum'), wctx=wave.getContext('2d'), sctx=spec.getContext('2d');\n const detectorColors=['#54d8e8','#9be7b1','#f58ab4','#f6c66b','#b9a1ff','#ff9b72','#75b9ff','#d6e879']; let detectedPeaks=[],lastDetectorDraw=0;
  let audio=null,stream=null,analyser=null,source=null,raf=0,toneOsc=null,toneGain=null;
  const historyCanvas=$('history'),hctx=historyCanvas.getContext('2d');
  const waveHistoryCanvas=$('waveHistory'),whctx=waveHistoryCanvas.getContext('2d');
@@ -112,7 +112,7 @@ h2{font-size:18px;margin:0 0 12px}.controls{display:flex;gap:12px;align-items:ce
  for(const p of peaks){if(detectedPeaks.every(q=>Math.abs(q.hz-p.hz)>Math.max(12,binHz*4)))detectedPeaks.push(p);if(detectedPeaks.length===8)break}
  drawDetectors();raf=requestAnimationFrame(loop)}
  function drawDetectors(){
-  const root=$('detectors');if(!detectedPeaks.length){root.innerHTML='<p class="status">No clear frequency peaks detected. Try a steady whistle, musical note, or tone.</p>';return}
+  if(Date.now()-lastDetectorDraw<150)return;lastDetectorDraw=Date.now();\n  const root=$('detectors');if(!detectedPeaks.length){root.innerHTML='<p class="status">No clear frequency peaks detected. Try a steady whistle, musical note, or tone.</p>';return}
   root.innerHTML='';
   detectedPeaks.forEach((p,i)=>{const n=noteFromHz(p.hz),card=document.createElement('div');card.className='detector';
    const head=document.createElement('div');head.className='detectorHead';
